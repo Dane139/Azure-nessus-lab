@@ -1,5 +1,9 @@
 # Azure Lab: Deploying Nessus with Terraform
 
+** Part 2 of 2: Cloud Automation with Infrastructure as Code**
+
+*This project covers the automated cloud deployment of a Nessus scanner into an existing Azure environment. To see the foundational, on-premises manual configuration and remediation lab, check out* [Nessus Vulnerability Scanning & Remediation](https://github.com/Dane139/nessus-home-lab)
+
 I built this project to get some hands-on practice with what actually happens *after* an initial cloud deployment. Standing up a network from scratch is one thing, but securely dropping a vulnerability scanner into an already locked-down environment without breaking anything is a totally different challenge.
 
 ## What I Used
