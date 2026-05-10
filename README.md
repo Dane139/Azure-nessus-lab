@@ -4,41 +4,45 @@
 
 *This project covers the automated cloud deployment of a Nessus scanner into an existing Azure environment. To see the foundational, on-premises manual configuration and remediation lab, check out* [Nessus Vulnerability Scanning & Remediation](https://github.com/Dane139/nessus-home-lab)
 
-I built this project to get some hands-on practice with what actually happens *after* an initial cloud deployment. Standing up a network from scratch is one thing, but securely dropping a vulnerability scanner into an already locked-down environment without breaking anything is a totally different challenge.
+## Implementation Overview
+This repository contains the Infrastructure as Code (IaC) to deploy and configure a Tenable Nessus Essentials scanner within a "Zero-Trust" Azure environment. The project focuses on the tactical placement of security tools into existing virtual networks and the remediation of network-level blocks that impede security audits.
 
-## What I Used
-* **Cloud:** Microsoft Azure
-* **IaC:** Terraform
-* **Security:** Tenable Nessus Essentials
-* **OS:** Ubuntu 22.04 (Scanner), Windows Server 2025 (Target)
-* **Tools:** PowerShell, SSH, SCP
+### The Stack
+* **Cloud Provider:** Microsoft Azure
+* **Provisioning:** Terraform (HCL)
+* **Scanner:** Tenable Nessus Professional/Essentials
+* **Targets:** Windows Server 2025, Ubuntu 22.04
+* **Security Model:** Zero Public Exposure (Private Subnet Scanning)
 
-## How I Set It Up
+![Architecture](./assets/nessus-thumbnail.jpg)
+
+
+## Technical Architecture
+
+### 1. Surgical IaC Injection
+* **Data Blocks:** Utilized Terraform `data` sources to reference an existing Active Directory VNet without redeploying the core infrastructure. This allowed the scanner to be injected directly into the target environment’s backbone.
+* **Internal Routing:** Configured the scanner to remain 100% internal, ensuring that sensitive vulnerability telemetry never crossed the public internet during transit to the indexer.
+
+### 2. Credentialed Visibility
+* **Authenticated Scans:** Configured dedicated service accounts and WMI/Remote Registry permissions to transition from surface-level "Discovery" scans to deep-OS "Credentialed" assessments.
+* **Hardened Perimeter:** Maintained a "Deny-All" baseline on all target NSGs, using the scanner as a controlled exception to test internal security posture.
 
 ![Azure Portal showing Nessus and AD VMs running](assets/azure-vms.png)
 
-I didn't want to build a standalone network just for this scanner. Instead, I wrote a Terraform `data` block to inject a new Ubuntu VM right into my existing Active Directory Virtual Network (`ad-vnet`). It sits right next to my Windows Domain Controller. 
-
-Doing it this way meant all my scanning traffic stayed completely internal. None of the scan traffic ever touched the public internet, which is exactly how you'd want it set up in an actual enterprise environment.
+---
 
 ![Terraform State List output in terminal](assets/terraform-state-list.png)
 
-## Things That Broke (And How I Fixed Them)
 
-Unfortunately, this wasn't just a simple deployment. I hit a couple of walls that forced me to do some troubleshooting. 
+## Critical Troubleshooting & Edge Cases
 
-### 1. The Automated Download Block
-I originally tried to pull the Nessus installation package straight to my Azure Ubuntu server using a `curl` command. Tenable's servers immediately blocked it, sending me a useless 230-byte file instead. 
-
-**The Fix:** I downloaded the package manually to my local VirtualBox control node. From there, I used SCP (Secure Copy Protocol) to push the file through my SSH tunnel directly onto the Azure server so I could finally unpack it.
-
-### 2. The 100% Packet Loss Mystery
-When I ran my first discovery scan, it finished in 3 seconds and found absolutely nothing. I SSH'd into the Linux scanner and pinged the Windows server. 100% packet loss, even though they were on the exact same virtual subnet.
-
-The first step was to see if the Windows OS was the problem, so I RDP'd in and completely disabled the Windows Defender Firewall. The ping *still* failed. That proved the traffic was getting killed by Azure before it even reached the server.
-
-* **Fixing the Cloud Layer:** My original Terraform code for the environment had a custom `Deny-All-Inbound` Network Security Group (NSG) rule. To fix the routing without causing "state drift" in Terraform, I went back into my original infrastructure code and added a new Priority 110 NSG rule to explicitly whitelist my Nessus internal IP (`10.0.1.10`).
-* **Fixing the OS Layer:** Once Azure was letting the traffic through, I immediately turned the Windows Defender Firewall **back on** to keep things secure. Then, I wrote a quick PowerShell rule to allow inbound ICMPv4 echo requests so Nessus could successfully ping the machine to verify it was alive before scanning.
+* **The 100% Packet Loss Mystery:**
+    * **Issue:** Post-deployment, the scanner could not reach targets on its own subnet (0 hosts found).
+    * **The Cloud Layer Fix:** Updated the Terraform HCL to include a Priority 110 NSG rule explicitly whitelisting the scanner’s internal IP.
+    * **The OS Layer Fix:** Discovered that even with Azure clear, the local Windows Firewall was dropping ICMP traffic. Authored a targeted PowerShell rule to allow inbound Echo Requests strictly from the Nessus IP, enabling "Host Alive" verification.
+* **The Automated Download Block:**
+    * **Issue:** Tenable's servers blocked direct `curl` requests from the Azure Ubuntu instance.
+    * **Fix:** Pivoted to a manual package pull on a local node, followed by SCP (Secure Copy Protocol) to push the installation binary through an SSH tunnel to the Azure host.
 
 ## The Results
 
@@ -48,7 +52,18 @@ Once the routing was actually working, I then ran a credentialed scan in Nessus.
 
 *(Note: It did flag Port 3389 for a self-signed SSL certificate, but since this is internal RDP traffic in a private cloud, I just marked that as an accepted risk).*
 
+## 🚀 Enterprise Scaling Roadmap
+1. **Azure Key Vault Integration:** Dynamically pull scan credentials from a Key Vault at runtime to ensure zero-secret exposure in the Nessus configuration.
+2. **Automated Remediation Workflows:** Integrate scan outputs with Azure Update Manager to automatically trigger patching for Critical vulnerabilities found during weekly audits.
+3. **Internal Load Balancing:** Scale the scanning architecture by deploying multiple nodes behind an internal Load Balancer to handle large-scale enterprise subnets.
+
+---
+
 ## What I Actually Learned
 * **Terraform State Management:** How to update live infrastructure code to add new tools without wrecking the existing setup.
 * **Cloud vs. OS Firewalls:** Troubleshooting this taught me a lot about isolating network variables and the distinct differences between an Azure NSG and a local Windows firewall.
 * **Context is Everything:** Seeing the massive gap between an unauthenticated scan and a credentialed scan really highlighted why you need credentials to get actual visibility into a system.
+
+---
+
+**[View the Security Configurations](./main.tf)**
